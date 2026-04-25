@@ -1,0 +1,11 @@
+profile: post
+mode: generate
+output_format: webp
+max_input_bytes: 10485760
+variants:
+  - name: thumb
+    max_long_edge: 320
+  - name: medium
+    max_long_edge: 720
+  - name: large
+    max_long_edge: 1080
