@@ -1,0 +1,340 @@
+openapi: 3.0.3
+info:
+  title: Authenticated Image Storage API
+  version: 0.1.0
+  description: |
+    S3/R2 互換思想で設計された画像ストレージ API。
+    サービスサーバーは client_id+secret で本サーバーから Pre-signed URL を取得し、
+    ユーザーは署名付き URL で本サーバーへ直接 PUT/GET する。
+
+servers:
+  - url: http://localhost:8080
+    description: Local
+
+tags:
+  - name: oauth
+    description: client credentials authentication
+  - name: presign
+    description: Pre-signed URL issuance (service-to-service)
+  - name: objects
+    description: Object PUT/GET (end user via pre-signed URL)
+
+paths:
+  /v1/oauth/token:
+    post:
+      tags: [oauth]
+      summary: Issue an access token via client credentials
+      operationId: issueToken
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/TokenRequest'
+      responses:
+        '200':
+          description: Token issued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '401':
+          $ref: '#/components/responses/InvalidClient'
+
+  /v1/uploads/presign:
+    post:
+      tags: [presign]
+      summary: Issue a pre-signed URL for upload
+      operationId: presignUpload
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PresignUploadRequest'
+      responses:
+        '200':
+          description: Pre-signed URL issued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PresignResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+
+  /v1/downloads/presign:
+    post:
+      tags: [presign]
+      summary: Issue a pre-signed URL for download
+      operationId: presignDownload
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PresignDownloadRequest'
+      responses:
+        '200':
+          description: Pre-signed URL issued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PresignResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/objects/{bucket}/{key}:
+    parameters:
+      - name: bucket
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: key
+        in: path
+        required: true
+        description: object key (may contain slashes)
+        schema:
+          type: string
+      - name: x-img-sig
+        in: query
+        required: true
+        schema:
+          type: string
+      - name: x-img-exp
+        in: query
+        required: true
+        description: unix epoch seconds
+        schema:
+          type: integer
+          format: int64
+      - name: x-img-kind
+        in: query
+        required: true
+        schema:
+          type: string
+      - name: x-img-owner
+        in: query
+        required: true
+        schema:
+          type: string
+    put:
+      tags: [objects]
+      summary: Upload an object (end user, via pre-signed URL)
+      operationId: putObject
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '201':
+          description: Stored
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PutObjectResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    get:
+      tags: [objects]
+      summary: Download an object (end user, via pre-signed URL)
+      operationId: getObject
+      responses:
+        '200':
+          description: object body
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+components:
+  securitySchemes:
+    basicAuth:
+      type: http
+      scheme: basic
+      description: client_id as username, client_secret as password
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  responses:
+    BadRequest:
+      description: Bad request
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unauthorized:
+      description: Unauthorized
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    InvalidClient:
+      description: invalid_client
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: Not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          description: machine-readable error code (e.g. invalid_client)
+        message:
+          type: string
+
+    TokenRequest:
+      type: object
+      required: [grant_type]
+      properties:
+        grant_type:
+          type: string
+          enum: [client_credentials]
+
+    TokenResponse:
+      type: object
+      required: [access_token, token_type, expires_in]
+      properties:
+        access_token:
+          type: string
+        token_type:
+          type: string
+          enum: [Bearer]
+        expires_in:
+          type: integer
+          description: seconds
+
+    Kind:
+      type: string
+      description: |
+        画像用途。`icon` (検証のみ) または `post` (variants 生成)。
+      enum: [icon, post]
+
+    PresignUploadRequest:
+      type: object
+      required: [bucket, owner_id, kind]
+      properties:
+        bucket:
+          type: string
+        owner_id:
+          type: string
+        kind:
+          $ref: '#/components/schemas/Kind'
+        ttl_seconds:
+          type: integer
+          default: 600
+          minimum: 30
+          maximum: 86400
+
+    PresignDownloadRequest:
+      type: object
+      required: [bucket, key]
+      properties:
+        bucket:
+          type: string
+        key:
+          type: string
+        ttl_seconds:
+          type: integer
+          default: 600
+          minimum: 30
+          maximum: 86400
+
+    PresignResponse:
+      type: object
+      required: [method, url, expires_at, bucket, key, kind, owner_id]
+      properties:
+        method:
+          type: string
+          enum: [PUT, GET]
+        url:
+          type: string
+          format: uri
+        expires_at:
+          type: integer
+          format: int64
+          description: unix epoch seconds
+        bucket:
+          type: string
+        key:
+          type: string
+        kind:
+          $ref: '#/components/schemas/Kind'
+        owner_id:
+          type: string
+
+    PutObjectResponse:
+      type: object
+      required: [bucket, key, kind, owner_id, content_type, content_length, etag]
+      properties:
+        bucket:
+          type: string
+        key:
+          type: string
+        kind:
+          $ref: '#/components/schemas/Kind'
+        owner_id:
+          type: string
+        content_type:
+          type: string
+        content_length:
+          type: integer
+          format: int64
+        etag:
+          type: string
+        variants:
+          type: array
+          items:
+            $ref: '#/components/schemas/ObjectVariant'
+
+    ObjectVariant:
+      type: object
+      required: [variant, key, width, height, content_length, format]
+      properties:
+        variant:
+          type: string
+          enum: [original, thumb, medium, large]
+        key:
+          type: string
+        width:
+          type: integer
+        height:
+          type: integer
+        content_length:
+          type: integer
+          format: int64
+        format:
+          type: string
+          enum: [webp, avif]

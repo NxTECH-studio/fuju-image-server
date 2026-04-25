@@ -1,0 +1,9 @@
+/bin/
+/.claude/
+.data/
+*.test
+*.out
+.env
+.env.local
+*.swp
+.DS_Store
